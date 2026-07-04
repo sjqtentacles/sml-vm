@@ -55,6 +55,9 @@ runs to the end of the line; blank lines are ignored.
 - **Jump/call operands** (`jmp`, `jz`, `jnz`, `call`) may be a **label name** or
   a literal instruction index.
 - **`push`/`load`/`store`** take an integer literal (a leading `-` is accepted).
+  Integer operands are parsed via `IntInf` and bounded to the fixed 32-bit
+  range `[-2147483648, 2147483647]`; an out-of-range literal is rejected with
+  `Assemble`, identically on MLton (32-bit `int`) and Poly/ML (63-bit `int`).
 
 ```asm
 ; sum 1..10 into local slot 0
@@ -184,21 +187,23 @@ examples/
   demo.sml   assemble + run sample programs
 test/
   harness.sml   shared assertion harness
-  test.sml      reference programs + op/round-trip vectors (59 checks)
+  test.sml      reference programs + op/round-trip vectors (66 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-59 deterministic checks. Reference programs with hand-computed results:
+66 deterministic checks. Reference programs with hand-computed results:
 `(2+3)*4 = 20`, a counted loop summing `1..10 = 55`, a recursive `CALL`/`RET`
 factorial (`5! = 120`, `8! = 40320`), and a `max`-of-two conditional. Plus full
 coverage of stack/arithmetic/comparison/logic ops, `PRINT` transcripts,
 `LOAD`/`STORE` locals, `runWith` with an initial stack, fault and step-cap
 behaviour, and assembler↔disassembler round-trips (`assemble o disassemble` is
 the identity; disassembly is stable; label and numeric jump targets assemble
-alike). Run `make all-tests` to verify identical output under both compilers.
+alike), and rejection of out-of-range integer operands (bounded to 32-bit so
+the assembler behaves identically — no `Overflow` — under both compilers). Run
+`make all-tests` to verify identical output under both compilers.
 
 ## License
 

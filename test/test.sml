@@ -187,6 +187,34 @@ struct
       val () = section "comments and blank lines ignored"
       val () = checkInt "comment-only lines"
                  (5, top (go "; a comment\n\npush 2   ; inline\npush 3\nadd\nhalt\n"))
+
+      val () = section "oversized integer operands (cross-compiler bounded parse)"
+      (* An operand past the fixed 32-bit range must be rejected with the
+         documented `Assemble` exception, never a raw `Overflow`. MLton's
+         `Int.fromString` raises `Overflow` past 2^31 while Poly/ML accepts up
+         to 2^62, so an unbounded parse both crashes MLton and diverges across
+         compilers on byte-identical output. `parseInt` must return NONE out of
+         range, letting `assemble` raise `Assemble` uniformly. *)
+      fun assembleErr src =
+        (ignore (V.assemble src); "no-exn")
+        handle V.Assemble _ => "assemble"
+             | Overflow    => "overflow"
+             | _           => "other"
+      val () = checkString "push 2147483648 -> Assemble, not Overflow"
+                 ("assemble", assembleErr "push 2147483648\nhalt\n")
+      val () = checkString "push 999999999999 -> Assemble, not Overflow"
+                 ("assemble", assembleErr "push 999999999999\nhalt\n")
+      val () = checkString "push -2147483649 -> Assemble, not Overflow"
+                 ("assemble", assembleErr "push -2147483649\nhalt\n")
+      val () = checkString "jmp 999999999999 -> Assemble (bad label), not Overflow"
+                 ("assemble", assembleErr "jmp 999999999999\nhalt\n")
+      (* the in-range boundary values still assemble and run *)
+      val () = checkInt "push 2147483647 (max 32-bit) still works"
+                 (2147483647, top (go "push 2147483647\nhalt\n"))
+      val () = checkInt "push -2147483648 (min 32-bit) still works"
+                 (~2147483648, top (go "push -2147483648\nhalt\n"))
+      val () = checkInt "normal small operand still works"
+                 (42, top (go "push 42\nhalt\n"))
     in
       Harness.run ()
     end

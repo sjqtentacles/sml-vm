@@ -172,13 +172,21 @@ struct
 
   (* ---------------- assembler ---------------- *)
 
-  (* parse a possibly '-'/'~'-prefixed integer literal *)
+  (* parse a possibly '-'/'~'-prefixed integer literal.
+     Parse via IntInf and bound to the fixed 32-bit range so the result is
+     identical on MLton (default 32-bit int) and Poly/ML (63-bit int): an
+     operand outside [~2^31, 2^31-1] yields NONE (the assembler then raises
+     `Assemble`) rather than raising Overflow on MLton / silently accepting a
+     huge value on Poly/ML. Int operands must fit `int` on every target. *)
   fun parseInt s =
     let val s' = if String.isPrefix "-" s
                  then "~" ^ String.extract (s, 1, NONE)
                  else s
-    in case Int.fromString s' of
-         SOME k => SOME k
+    in case IntInf.fromString s' of
+         SOME n =>
+           if n >= ~2147483648 andalso n <= 2147483647
+           then SOME (IntInf.toInt n)
+           else NONE
        | NONE => NONE
     end
 
