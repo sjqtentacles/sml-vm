@@ -45,6 +45,14 @@ struct
 
   exception RT of string
 
+  (* Machine integers are 32-bit signed on every compiler. Arithmetic is done
+     in IntInf, so it cannot raise Overflow whatever the width of `int`, and a
+     result outside the 32-bit range is a runtime fault. *)
+  fun inRange (k : IntInf.int) = k >= ~2147483648 andalso k <= 2147483647
+  fun word32 (k : IntInf.int) : int =
+    if inRange k then IntInf.toInt k else raise RT "integer overflow"
+  fun arith f (a, b) = word32 (f (IntInf.fromInt a, IntInf.fromInt b))
+
   fun exec stepCap (prog : program) (initStack : int list) : state =
     let
       val n = Vector.length prog
@@ -80,7 +88,7 @@ struct
                          then raise RT "local slot out of range" else i
           in
             (case ins of
-               PUSH k => loop (k :: stack, cs, pc + 1, steps + 1, out)
+               PUSH k => loop (word32 (IntInf.fromInt k) :: stack, cs, pc + 1, steps + 1, out)
              | POP => let val (_, s) = pop1 stack
                       in loop (s, cs, pc + 1, steps + 1, out) end
              | DUP => let val (x, _) = pop1 stack
@@ -88,15 +96,15 @@ struct
              | SWAP => let val (b, s1) = pop1 stack
                            val (a, s2) = pop1 s1
                        in loop (a :: b :: s2, cs, pc + 1, steps + 1, out) end
-             | ADD => bin (op +)
-             | SUB => bin (op -)
-             | MUL => bin (op * )
+             | ADD => bin (arith IntInf.+)
+             | SUB => bin (arith IntInf.-)
+             | MUL => bin (arith (IntInf.* ))
              | DIV => bin (fn (a, b) => if b = 0 then raise RT "division by zero"
-                                        else Int.quot (a, b))
+                                        else arith IntInf.quot (a, b))
              | MOD => bin (fn (a, b) => if b = 0 then raise RT "division by zero"
-                                        else Int.rem (a, b))
+                                        else arith IntInf.rem (a, b))
              | NEG => let val (x, s) = pop1 stack
-                      in loop (~x :: s, cs, pc + 1, steps + 1, out) end
+                      in loop (arith IntInf.- (0, x) :: s, cs, pc + 1, steps + 1, out) end
              | EQ => cmp (fn (a, b) => a = b)
              | LT => cmp (fn (a, b) => a < b)
              | GT => cmp (fn (a, b) => a > b)
@@ -172,6 +180,16 @@ struct
 
   (* ---------------- assembler ---------------- *)
 
+  (* Is the whole token an integer literal: digits with an optional sign?
+     IntInf.fromString alone would accept any numeric prefix ("12abc", "0x1F")
+     and ignore the rest. *)
+  fun isLiteral s =
+    let
+      val digits =
+        if s <> "" andalso Char.contains "-~+" (String.sub (s, 0))
+        then String.extract (s, 1, NONE) else s
+    in digits <> "" andalso CharVector.all Char.isDigit digits end
+
   (* parse a possibly '-'/'~'-prefixed integer literal.
      Parse via IntInf and bound to the fixed 32-bit range so the result is
      identical on MLton (default 32-bit int) and Poly/ML (63-bit int): an
@@ -179,12 +197,13 @@ struct
      `Assemble`) rather than raising Overflow on MLton / silently accepting a
      huge value on Poly/ML. Int operands must fit `int` on every target. *)
   fun parseInt s =
+    if not (isLiteral s) then NONE else
     let val s' = if String.isPrefix "-" s
                  then "~" ^ String.extract (s, 1, NONE)
                  else s
     in case IntInf.fromString s' of
          SOME n =>
-           if n >= ~2147483648 andalso n <= 2147483647
+           if inRange n
            then SOME (IntInf.toInt n)
            else NONE
        | NONE => NONE
@@ -276,6 +295,13 @@ struct
       (* assign instruction indices and collect labels *)
       fun scan ([], _, labs, code) = (List.rev labs, List.rev code)
         | scan (Label name :: rest, idx, labs, code) =
+            if name = "" then raise Assemble "empty label name"
+            else if isLiteral name then
+              (* a jump to it would be read as an instruction index *)
+              raise Assemble ("label name is an integer: " ^ name)
+            else if List.exists (fn (k, _) => k = name) labs then
+              raise Assemble ("duplicate label: " ^ name)
+            else
             scan (rest, idx, (name, idx) :: labs, code)
         | scan (it :: rest, idx, labs, code) =
             scan (rest, idx + 1, labs, it :: code)

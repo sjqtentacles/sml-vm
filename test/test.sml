@@ -215,6 +215,64 @@ struct
                  (~2147483648, top (go "push -2147483648\nhalt\n"))
       val () = checkInt "normal small operand still works"
                  (42, top (go "push 42\nhalt\n"))
+
+      val () = section "32-bit arithmetic: overflow faults on both compilers"
+      fun ends src =
+        let val st = go src
+        in String.concatWith "," (List.map Int.toString (#stack st)) ^ "|"
+           ^ statusStr (#status st) end
+        handle Overflow => "raised Overflow"
+      fun checkOvf name src =
+        checkString name ("|faulted:integer overflow", "|" ^ statusStr (#status (go src)))
+        handle Overflow => check (name ^ " (raised Overflow)") false
+      val () = checkOvf "max + 1" "push 2147483647\npush 1\nadd\nhalt\n"
+      val () = checkOvf "min - 1" "push -2147483648\npush 1\nsub\nhalt\n"
+      val () = checkOvf "65536 * 65536" "push 65536\ndup\nmul\nhalt\n"
+      val () = checkOvf "neg min" "push -2147483648\nneg\nhalt\n"
+      val () = checkOvf "min / -1" "push -2147483648\npush -1\ndiv\nhalt\n"
+      val () = checkString "min % -1 = 0"
+                 ("0|halted", ends "push -2147483648\npush -1\nmod\nhalt\n")
+      val () = checkString "max - 1 + 1 = max"
+                 ("2147483647|halted", ends "push 2147483646\npush 1\nadd\nhalt\n")
+      val () = checkString "neg max"
+                 ("~2147483647|halted", ends "push 2147483647\nneg\nhalt\n")
+      val () = checkString "-65536 * 32768 = min"
+                 ("~2147483648|halted", ends "push -65536\npush 32768\nmul\nhalt\n")
+      (* only a compiler with a wider int can build this program at all *)
+      val widest = valOf Int.maxInt handle Option => 2147483647
+      val () = check "hand-built PUSH above 32 bits faults"
+                 (widest <= 2147483647
+                  orelse isFault (#status (V.run (Vector.fromList [V.PUSH widest]))))
+
+      val () = section "malformed integer operands"
+      fun assembleMsg src =
+        (V.disassemble (V.assemble src)) handle V.Assemble m => "Assemble: " ^ m
+      val () = checkString "push 0x1F" ("Assemble: expected integer operand: push 0x1F",
+                                        assembleMsg "push 0x1F\n")
+      val () = checkString "push 12abc" ("Assemble: expected integer operand: push 12abc",
+                                         assembleMsg "push 12abc\n")
+      val () = checkString "load 1-" ("Assemble: expected integer operand: load 1-",
+                                      assembleMsg "load 1-\n")
+      val () = checkString "push -" ("Assemble: expected integer operand: push -",
+                                     assembleMsg "push -\n")
+      val () = checkString "push ~7" ("push -7\n", assembleMsg "push ~7\n")
+      val () = checkString "jmp 1st resolves the label, not index 1"
+                 ("jmp 2\nhalt\nhalt\n", assembleMsg "jmp 1st\nhalt\n1st:\nhalt\n")
+
+      val () = section "label definitions are validated"
+      val () = checkString "duplicate label"
+                 ("Assemble: duplicate label: a",
+                  assembleMsg "a:\npush 1\nlabel a:\npush 2\njmp a\n")
+      val () = checkString "integer label"
+                 ("Assemble: label name is an integer: 5", assembleMsg "jmp 5\n5:\nhalt\n")
+      val () = checkString "negative integer label"
+                 ("Assemble: label name is an integer: -5", assembleMsg "label -5:\nhalt\n")
+      val () = checkString "bare colon"
+                 ("Assemble: empty label name", assembleMsg ":\nhalt\n")
+      val () = checkString "label with empty name"
+                 ("Assemble: empty label name", assembleMsg "label :\nhalt\n")
+      val () = checkString "names differing in case stay distinct"
+                 ("jmp 1\nhalt\n", assembleMsg "a:\njmp A\nA:\nhalt\n")
     in
       Harness.run ()
     end

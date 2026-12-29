@@ -12,7 +12,9 @@ looping programs terminate rather than hang.
 
 ## The machine
 
-- An **operand stack** of `int` (head = top of stack).
+- An **operand stack** of `int` (head = top of stack). Integers are 32-bit
+  signed on both compilers; a result outside `[-2147483648, 2147483647]` faults
+  with `integer overflow` instead of raising or wrapping.
 - A fixed bank of **local slots** (`numLocals` = 16) addressed by `LOAD`/`STORE`.
 - A separate **call stack** of return addresses for `CALL`/`RET`.
 - A program counter and an append-only **output** buffer fed by `PRINT`.
@@ -51,10 +53,12 @@ One instruction per line; case-insensitive mnemonics. `;` begins a comment that
 runs to the end of the line; blank lines are ignored.
 
 - **Labels** are written `name:` or `label name:`. A label denotes the index of
-  the next instruction.
+  the next instruction. A name must be non-empty, defined only once, and not
+  itself an integer literal (`5:` could never be jumped to).
 - **Jump/call operands** (`jmp`, `jz`, `jnz`, `call`) may be a **label name** or
   a literal instruction index.
-- **`push`/`load`/`store`** take an integer literal (a leading `-` is accepted).
+- **`push`/`load`/`store`** take an integer literal (a leading `-` is accepted). The
+  whole token must be the literal: `12abc` and `0x1F` are rejected.
   Integer operands are parsed via `IntInf` and bounded to the fixed 32-bit
   range `[-2147483648, 2147483647]`; an out-of-range literal is rejected with
   `Assemble`, identically on MLton (32-bit `int`) and Poly/ML (63-bit `int`).
@@ -85,7 +89,8 @@ halt
 ```
 
 `assemble` resolves label names to indices in two passes (so forward jumps work)
-and raises `Assemble msg` on a syntax error or an undefined label. `disassemble`
+and raises `Assemble msg` on a syntax error, a duplicate or invalid label,
+or an undefined label. `disassemble`
 renders a program back to canonical text with **numeric** jump targets, and
 `assemble o disassemble` is the identity on programs.
 
@@ -117,8 +122,8 @@ end
 
 A run ends with one of: `Halted` (`HALT`), `Returned` (`RET` with an empty call
 stack), `Fell` (ran off the end), `StepLimit` (hit the cap — likely an infinite
-loop), or `Faulted reason` (stack underflow, division by zero, bad slot, jump
-out of range, …).
+loop), or `Faulted reason` (stack underflow, division by zero, integer
+overflow, bad slot, jump out of range, …).
 
 ## Example
 
@@ -187,14 +192,14 @@ examples/
   demo.sml   assemble + run sample programs
 test/
   harness.sml   shared assertion harness
-  test.sml      reference programs + op/round-trip vectors (66 checks)
+  test.sml      reference programs + op/round-trip vectors (88 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-66 deterministic checks. Reference programs with hand-computed results:
+88 deterministic checks. Reference programs with hand-computed results:
 `(2+3)*4 = 20`, a counted loop summing `1..10 = 55`, a recursive `CALL`/`RET`
 factorial (`5! = 120`, `8! = 40320`), and a `max`-of-two conditional. Plus full
 coverage of stack/arithmetic/comparison/logic ops, `PRINT` transcripts,
